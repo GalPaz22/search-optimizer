@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
 import basicAuth from "@fastify/basic-auth";
 import cors from "@fastify/cors";
@@ -33,7 +34,9 @@ export async function buildServer() {
   if (opsPassword) {
     await app.register(basicAuth, {
       validate: async (username, password) => {
-        if (password !== opsPassword) throw new Error("Unauthorized");
+        const a = Buffer.from(String(password ?? ""));
+        const b = Buffer.from(opsPassword);
+        if (a.length !== b.length || !timingSafeEqual(a, b)) throw new Error("Unauthorized");
       },
       authenticate: { realm: "search-optimizer" },
     });
@@ -43,6 +46,16 @@ export async function buildServer() {
       // /api/* requires auth.
       if (req.url.startsWith("/api/") && req.url !== "/api/health") {
         return (app as any).basicAuth(req, reply, done);
+      }
+      done();
+    } as any);
+  } else if (process.env.NODE_ENV === "production") {
+    // Fail closed: production without OPS_PASSWORD must not expose the API.
+    app.log.error("OPS_PASSWORD not set in production — /api/* is disabled");
+    app.addHook("onRequest", function (req: any, reply: any, done: any) {
+      if (req.url.startsWith("/api/") && req.url !== "/api/health") {
+        reply.code(503).send({ error: "OPS_PASSWORD is not configured" });
+        return;
       }
       done();
     } as any);
